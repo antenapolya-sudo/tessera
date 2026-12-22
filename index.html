@@ -1373,21 +1373,21 @@ html.nick-open{overflow:hidden}
         <textarea id="guestNote" name="note" rows="3" placeholder="Например, аллергия на орехи, молоко или глютен"></textarea>
       </div>
       <button class="btn btn--solid" type="submit">отправить ответ <svg viewBox="0 0 13 13" aria-hidden="true"><path d="M2 6.5h9M7.5 2.5l4 4-4 4"/></svg></button>
-      <p class="form-note">После отправки ответ придёт нам на почту. Мы используем его только для организации свадьбы.</p>
+      <p class="form-note">После отправки ответ сразу сохранится в нашей анкете. Мы используем его только для организации свадьбы.</p>
     </form>
 
     <div class="rsvp__thanks paper" id="rsvpThanks" hidden>
       <svg viewBox="0 0 54 54" aria-hidden="true"><circle cx="27" cy="27" r="25"/><path d="M16 27.5l7.2 7.2L38 19"/></svg>
       <h3>Спасибо, <em id="thanksName">дорогие гости</em>!</h3>
       <p id="thanksText">Ваш ответ сохранён. Мы очень ждём встречи с вами 27 августа 2027 года.</p>
-      <p class="thanks-help" id="thanksHelp">Ответ отправлен на почту antenaPolya@gmail.com. Спасибо!</p>
+      <p class="thanks-help" id="thanksHelp">Ответ отправлен. Спасибо!</p>
       <textarea class="thanks-copy" id="thanksCopy" rows="7" readonly hidden></textarea>
       <p class="thanks-actions" id="thanksActions" hidden>
-        <a class="btn btn--solid" id="mailFallback" href="mailto:antenaPolya@gmail.com">открыть письмо</a>
-        <button class="btn" id="copyRsvp" type="button">скопировать ответ</button>
+        <button class="btn btn--solid" id="copyRsvp" type="button">скопировать ответ</button>
       </p>
       <p class="thanks-sign">Александр и Анна</p>
     </div>
+    <iframe name="rsvpFrame" id="rsvpFrame" title="Отправка анкеты" aria-hidden="true" tabindex="-1" style="display:none"></iframe>
   </div>
 </section>
 </main>
@@ -1754,8 +1754,10 @@ html.nick-open{overflow:hidden}
   var nameInput=$('#guestName'), noteInput=$('#guestNote');
   var fieldName=$('#fieldName'), fieldAttend=$('#fieldAttend');
   var STORE='zametki-o-lubvi-rsvp-v1';
-  var RSVP_EMAIL='antenaPolya@gmail.com';
-  var RSVP_ENDPOINT='https://formsubmit.co/ajax/'+encodeURIComponent('antenaPolya@gmail.com');
+  /* Ссылка веб-приложения Google Apps Script (заканчивается на /exec) */
+  var RSVP_ENDPOINT='https://script.google.com/macros/s/AKfycbw3ZAqEpk3_cBORIoGlGq5WUb3zFgTXdz-uLBGCk3ReAN7KoIjiH7NKDjgcHvIhS6S9/exec';
+  var rsvpFrame=document.getElementById('rsvpFrame');
+  var rsvpListener=null, rsvpTimer=null;
   var rsvpMessage='';
   function storeGet(){ try{ var raw=localStorage.getItem(STORE); return raw?JSON.parse(raw):null; }catch(e){ return null; } }
   function storeSet(data){ try{ localStorage.setItem(STORE, JSON.stringify(data)); }catch(e){} }
@@ -1811,55 +1813,75 @@ html.nick-open{overflow:hidden}
       }
       var submitBtn=form.querySelector('button[type="submit"]');
       if(submitBtn){ submitBtn.disabled=true; submitBtn.setAttribute('aria-busy','true'); }
-      var ctrl=('AbortController' in window)?new AbortController():null;
-      var timer=ctrl?setTimeout(function(){ ctrl.abort(); }, 10000):null;
-      fetch(RSVP_ENDPOINT,{
-        method:'POST',
-        headers:{'Content-Type':'application/json','Accept':'application/json'},
-        body:JSON.stringify({
-          'Имена и фамилии':name,
-          'Присутствие':(attend.value==='yes'?'Да, буду':'К сожалению, не смогу'),
-          'Напитки':(drinks.length?drinks.join(', '):'не выбрано'),
-          'Пищевые аллергии':(note||'—'),
-          _subject:'Анкета гостя — Александр и Анна',
-          _template:'table',
-          _captcha:'false',
-          _honey:''
-        }),
-        signal:ctrl?ctrl.signal:undefined
-      }).then(function(res){
-        return res.text().then(function(txt){
-          var json=null;
-          try{ json=JSON.parse(txt); }catch(err){}
-          var msg=json && (json.message || json.error) ? String(json.message || json.error) : String(txt || '');
-          if(json && (json.success===true || json.success==='true')){ return true; }
-          if(/activat/i.test(msg)){ return true; }
-          throw new Error(msg || ('HTTP '+res.status));
-        });
+      sendRsvp(data).then(function(ok){
+        showRsvpResult(ok);
       }).then(function(){
-        showRsvpResult(true);
-      }).catch(function(){
-        showRsvpResult(false);
-      }).then(function(){
-        if(timer){ clearTimeout(timer); }
         if(submitBtn){ submitBtn.disabled=false; submitBtn.removeAttribute('aria-busy'); }
+      });    });
+  }
+
+  function sendRsvp(data){
+    return new Promise(function(resolve){
+      if(!RSVP_ENDPOINT || RSVP_ENDPOINT.indexOf('PASTE_')===0 || !rsvpFrame){ resolve(false); return; }
+      if(rsvpListener){ document.removeEventListener('message', rsvpListener); }
+      if(rsvpTimer){ clearTimeout(rsvpTimer); rsvpTimer=null; }
+      var rid='rsvp-'+Date.now()+'-'+Math.random().toString(36).slice(2,8);
+      var finished=false;
+      function finish(ok){
+        if(finished) return;
+        finished=true;
+        document.removeEventListener('message', rsvpListener);
+        if(rsvpTimer){ clearTimeout(rsvpTimer); rsvpTimer=null; }
+        rsvpListener=null;
+        resolve(ok);
+      }
+      rsvpListener=function(ev){
+        var msg=ev.data;
+        if(!msg || msg.type!=='wedding-rsvp' || msg.rid!==rid) return;
+        finish(msg.status==='ok');
+      };
+      document.addEventListener('message', rsvpListener);
+      rsvpTimer=setTimeout(function(){ finish(false); }, 15000);
+      var relay=document.getElementById('rsvpRelayForm');
+      if(!relay){
+        relay=document.createElement('form');
+        relay.id='rsvpRelayForm';
+        relay.method='post';
+        relay.target='rsvpFrame';
+        relay.acceptCharset='UTF-8';
+        relay.style.display='none';
+        document.body.appendChild(relay);
+      }
+      relay.action=RSVP_ENDPOINT;
+      relay.innerHTML='';
+      var fields={
+        name:data.name,
+        attend:data.attend,
+        drinks:data.drinks.join(', '),
+        note:data.note,
+        ts:data.ts,
+        rid:rid
+      };
+      Object.keys(fields).forEach(function(k){
+        var input=document.createElement('input');
+        input.type='hidden';
+        input.name=k;
+        input.value=fields[k]==null?'':String(fields[k]);
+        relay.appendChild(input);
       });
+      try{ relay.submit(); }catch(err){ finish(false); }
     });
   }
 
   function showRsvpResult(ok){
-    var help=$('#thanksHelp'), actions=$('#thanksActions'), area=$('#thanksCopy'), mail=$('#mailFallback');
+    var help=$('#thanksHelp'), actions=$('#thanksActions'), area=$('#thanksCopy');
     if(help){
       help.textContent = ok
-        ? 'Ответ отправлен на почту antenaPolya@gmail.com. Спасибо!'
-        : 'Не удалось отправить автоматически. Нажмите «Открыть письмо» — текст уже будет в письме. Если почтовый клиент не открылся, скопируйте ответ ниже.';
+        ? 'Ответ отправлен. Спасибо!'
+        : 'Не удалось отправить автоматически. Скопируйте ответ и отправьте его Ульяне в Telegram — контакты внизу страницы.';
     }
     if(actions){ actions.hidden=!!ok; }
     if(area){ area.hidden=true; }
-    if(mail && !ok){
-      var subject='Анкета гостя — Александр и Анна';
-      mail.href='mailto:'+RSVP_EMAIL+'?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(rsvpMessage);
-    }
     if(!form || !thanks) return;
     form.hidden=true;
     thanks.hidden=false;
@@ -1873,8 +1895,8 @@ html.nick-open{overflow:hidden}
     function done(ok){
       if(help){
         help.textContent = ok
-          ? 'Ответ скопирован. Вставьте его в письмо или сообщение.'
-          : 'Не удалось скопировать автоматически. Выделите текст ниже и отправьте его нам.';
+          ? 'Ответ скопирован. Вставьте его в сообщение Ульяне.'
+          : 'Не удалось скопировать автоматически. Выделите текст ниже и отправьте его Ульяне в Telegram.';
       }
       if(area){
         if(ok){ area.hidden=true; }
