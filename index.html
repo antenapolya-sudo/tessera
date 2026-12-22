@@ -1823,14 +1823,14 @@ html.nick-open{overflow:hidden}
   function sendRsvp(data){
     return new Promise(function(resolve){
       if(!RSVP_ENDPOINT || RSVP_ENDPOINT.indexOf('PASTE_')===0 || !rsvpFrame){ resolve(false); return; }
-      if(rsvpListener){ document.removeEventListener('message', rsvpListener); }
+      if(rsvpListener){ window.removeEventListener('message', rsvpListener); }
       if(rsvpTimer){ clearTimeout(rsvpTimer); rsvpTimer=null; }
       var rid='rsvp-'+Date.now()+'-'+Math.random().toString(36).slice(2,8);
       var finished=false;
       function finish(ok){
         if(finished) return;
         finished=true;
-        document.removeEventListener('message', rsvpListener);
+        window.removeEventListener('message', rsvpListener);
         if(rsvpTimer){ clearTimeout(rsvpTimer); rsvpTimer=null; }
         rsvpListener=null;
         resolve(ok);
@@ -1840,7 +1840,7 @@ html.nick-open{overflow:hidden}
         if(!msg || msg.type!=='wedding-rsvp' || msg.rid!==rid) return;
         finish(msg.status==='ok');
       };
-      document.addEventListener('message', rsvpListener);
+      window.addEventListener('message', rsvpListener);
       rsvpTimer=setTimeout(function(){ finish(false); }, 15000);
       var relay=document.getElementById('rsvpRelayForm');
       if(!relay){
